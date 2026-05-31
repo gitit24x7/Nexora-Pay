@@ -1,0 +1,61 @@
+# UPI Flow
+
+> See `shared_glossary.md` for definitions of PG, Processor, NPCI, VPA, AUTHORIZED/CAPTURED/SETTLED, HMAC, etc.
+
+## Why this has a branch
+
+UPI has two ways for a merchant to pull money:
+- **Intent** — customer is on mobile; the PG deep-links into their UPI app.
+- **Collect** — customer types their VPA into the checkout and gets a push notification.
+
+Both converge at the NPCI switch.
+
+## Actors
+
+Customer · Merchant Website · Merchant Backend · Payment Gateway · Payment Processor · PG Checkout Page · Customer UPI App (GPay/PhonePe) · NPCI (UPI Switch) · Issuer Bank (customer) · Acquirer Bank (PG) · Merchant · Merchant Account
+
+## Information plane
+
+1. Customer clicks **"Pay Now"**.
+2. `intent(item, amount)` → Merchant Backend.
+3. `POST /v1/orders(item, amount)` → Payment Gateway.
+4. PG returns `order_vasf1`.
+5. Returned back to Merchant Website.
+6. PG SDK opens with `order_vasf1`.
+   - *User picks UPI (Intent, Collect, or QR).*
+
+### Branch (alt)
+
+**UPI Intent (mobile, app-to-app):**
+- 7a. Checkout opens a deep link: `upi://pay?pa=...&am=800&tr=order_vasf1`. This jumps directly into the user's UPI app (GPay / PhonePe).
+- 8a. Customer enters their UPI PIN inside that app.
+- 9a. UPI app submits payment request `(VPA, amount, txn_id)` to NPCI.
+
+**UPI Collect (VPA entered on checkout):**
+- 7b. Customer types their VPA (e.g., `rahul@okaxis`) on the PG Checkout Page. PG forwards the collect request to the Payment Processor.
+- 8b. Processor sends a collect request `(VPA, amount, txn_id)` to NPCI.
+- 9b. NPCI fires a push notification to the customer's UPI app: "Approve 800 to Merchant?"
+- 10b. Customer opens the app and enters their UPI PIN.
+
+### Merge
+
+11. NPCI sends `debit request(customer account, amount)` to the Issuer Bank (customer's bank).
+    - *Issuer validates PIN, checks balance, holds funds.*
+12. Issuer Bank responds `debit approved (AUTHORIZED)` to NPCI.
+13. NPCI sends `credit instruction(amount to PG nodal account)` to the Acquirer Bank.
+14. Acquirer Bank confirms credit.
+15. NPCI reports `txn success(txn_id, ref_id)` up to the Payment Processor.
+16. Processor reports `payment success` to the Payment Gateway.
+    - State becomes `AUTHORIZED then CAPTURED` — because UPI does near-instant settlement at the rail, the two states collapse.
+17. PG fires the HMAC-signed `webhook payment.captured` to Merchant Backend.
+- Merchant Website (polling / SDK callback) shows **"Payment successful!"** to the customer.
+
+## Money plane (T+1)
+
+- Scheduler runs settlement.
+- Net amount = `amount − pg_fee − GST`.
+- State becomes `SETTLED`.
+
+## Fee note
+
+UPI MDR is near-zero (no interchange / scheme fee like cards). This is why UPI is so cheap for merchants vs. cards.
