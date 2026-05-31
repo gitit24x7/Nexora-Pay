@@ -1,0 +1,46 @@
+# Payment Flows — Shared Glossary
+
+These terms repeat across all four flows (Wallet, Net Banking, UPI, Card). Defined here once so the individual flow files stay readable.
+
+## Actors and infrastructure
+
+- **Payment Gateway (PG):** the API service the merchant integrates with (e.g., Razorpay, Stripe). The merchant only ever talks to this; it hides the mess underneath.
+- **Payment Processor:** the system inside the PG that actually speaks to banks, card networks, wallets, and NPCI. Think "the PG's translator to the outside world."
+- **PG Checkout Page / PG SDK:** UI hosted by the PG and embedded by the merchant. It collects card / UPI / wallet details so the merchant never touches sensitive data.
+- **Acquirer Bank:** the bank that holds the *merchant's* settlement account.
+- **Issuer Bank:** the bank that holds the *customer's* money.
+- **Nodal account:** a special pooled bank account where the PG temporarily holds money belonging to many merchants before settling it out.
+- **Card Network:** Visa / Mastercard / RuPay — the switch between acquirer and issuer for card transactions.
+- **NPCI (National Payments Corporation of India):** runs the UPI switch — the rail that routes UPI requests between banks.
+
+## Identifiers and data
+
+- **order_vasf1:** the order reference ID the PG returns when an order is created. Everything downstream is tied to this ID.
+- **PAN (Primary Account Number):** the 16-digit number on the front of a card.
+- **CVV:** the 3-digit code on the back of a card.
+- **VPA (Virtual Payment Address):** a UPI handle like `rahul@okaxis`. It points to a bank account without revealing the account number.
+- **Tokenization:** replacing the PAN with a random opaque string. The mapping `token → real PAN` lives only inside the vault.
+
+## Lifecycle and messaging
+
+- **AUTHORIZED → CAPTURED → SETTLED:**
+  - `AUTHORIZED` = the issuer has agreed to pay.
+  - `CAPTURED` = the merchant has claimed the money.
+  - `SETTLED` = money has actually landed in the merchant's account.
+- **Webhook:** an HTTP POST the PG fires to the merchant backend when something happens (e.g., payment captured).
+- **HMAC-signed:** the webhook carries a cryptographic signature so the merchant can verify it really came from the PG.
+- **Money plane vs information plane:** the diagrams separate "who said what to whom" (information) from "when did the rupees actually move" (money). Money usually moves on **T+1** (next business day), in batches.
+
+## Fees
+
+- **MDR (Merchant Discount Rate):** total fee the merchant pays per transaction.
+- **Interchange fee:** what the issuer takes.
+- **Scheme fee:** what the card network takes.
+- **PG fee:** what the gateway takes.
+- UPI MDR is near-zero — no interchange or scheme fee like cards.
+
+## The shared problem
+
+A customer wants to pay a merchant, but customers fund payments in many different ways (bank account, card, wallet, UPI). Each way uses a different rail underneath. The PG is the single integration the merchant uses; the four flows are how the PG routes to the four different rails.
+
+Steps 1–6 of every flow are essentially identical — create an order, get a reference, open the SDK. The differences begin at step 7, where the PG routes to the correct rail.
