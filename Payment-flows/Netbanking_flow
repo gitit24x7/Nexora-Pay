@@ -1,0 +1,47 @@
+# Net Banking Flow
+
+> See `shared_glossary.md` for definitions of PG, Processor, Acquirer/Issuer, AUTHORIZED/CAPTURED/SETTLED, HMAC, etc.
+
+## Why this looks different
+
+The customer must authenticate directly with their own bank. Net banking has no API the PG can call — the PG must **redirect the customer's browser** to the bank's login page.
+
+## Actors
+
+Customer · Merchant Website · Merchant Backend · Payment Gateway · Payment Processor · PG Checkout Page · Browser at Issuing Bank · Issuing Bank · Acquirer Account · Merchant Account
+
+## Information plane
+
+1. Customer clicks **"Pay Now"**.
+2. `intent(item, amount)` → Merchant Backend.
+3. Merchant Backend: `POST /v1/orders(item, amount)` → Payment Gateway.
+4. PG returns `order_vasf1`.
+5. Merchant Backend returns `order_vasf1` to the Merchant Website.
+6. PG SDK opens with `order_vasf1`.
+   - *User picks Net Banking and chooses a bank (e.g., Canara).*
+- PG Checkout Page calls "initiate netbanking payment" → Payment Gateway → forwards `(order, bank, amount)` to Payment Processor.
+- Payment Processor builds a **signed redirect URL** containing `(amount, txn_ref, return_url, hash)`. The hash is what lets the bank trust the redirect.
+7. Processor returns `txn_id + redirect URL` (e.g., `https://bank.canarabank.com/pay/...`) up to the PG Checkout Page, which redirects the customer's browser to the bank site.
+8. Customer enters their bank credentials at the Issuing Bank and approves the payment.
+   - Bank authenticates the customer and authorizes the debit.
+   - Bank debits the customer's account internally.
+   - State becomes `AUTHORIZED`.
+- Issuing Bank fires a webhook `(APPROVED / DECLINED + txn_id)` to the Payment Gateway.
+- PG verifies the signature and status of the callback; Processor confirms.
+- State becomes `CAPTURED`.
+- Meanwhile, the PG Checkout Page is polling: `GET /v1/payments/{id}` → `status = CAPTURED`.
+- Issuing Bank redirects the customer's browser back to the merchant's `success_url`.
+- Merchant shows the success page; customer sees **"Payment successful"**.
+- PG fires the HMAC-signed `webhook payment.captured` to the Merchant Backend, which updates its local DB `(order_id, SUCCESS)`.
+
+> Note on ordering: in the diagram, "update local DB" appears after the webhook arrives, which matches normal practice — the merchant should commit order state only after the signed webhook, not the polling result.
+
+## Money plane (T+1, async)
+
+- Issuing Bank transfers money via inter-bank settlement.
+- Net amount (after fees) lands in the merchant account.
+- State becomes `SETTLED`.
+
+## Ambiguity I want to flag
+
+The diagram has a "Browser at Issuing Bank" participant. I treated this as the customer's browser after the redirect, but the column could also represent a bank-side browser session proxy. I do not know which the original author intended.
