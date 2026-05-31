@@ -1,0 +1,51 @@
+# Card Flow
+
+> See `00_shared_glossary.md` for definitions of PG, Processor, PAN, CVV, tokenization, Card Network, interchange/scheme fees, AUTHORIZED/CAPTURED/SETTLED, etc.
+
+## Why this has the most actors
+
+Card payments cross the most boundaries. The PAN (the 16-digit card number) is sensitive, so it gets **tokenized** — the gateway never stores the real PAN; a separate vault does, and hands back a meaningless token.
+
+## Actors
+
+Customer · Payment Gateway · vault_service · Payment Processor · Acquirer Bank · Card Network · Issuer Account · Merchant · Merchant Account
+
+> **Stated assumption:** the diagram starts the card flow at the moment card details are submitted to the PG. The earlier "Pay Now → POST /orders → PG SDK opens" steps are the same as in the other three flows; they're just not redrawn in this panel.
+
+> The diagram fixes `amount = 800` for the example.
+
+## Information plane
+
+1. Customer submits `card info (PAN, CVV, expiry)` to the Payment Gateway.
+2. PG forwards `card_info` to a **vault_service**. Inside the vault:
+   1. get the secretKey
+   2. encrypt the PAN
+   3. create a random token
+   4. store the mapping (token ↔ encrypted PAN)
+3. Vault returns the **token** to the PG.
+4. PG initiates the payment with the Payment Processor, passing only the token (not the PAN).
+5. Processor calls `charge the vault service(token)`.
+6. Vault returns the **real PAN** to the Processor. This is where the PAN re-enters the picture, briefly, because the next hop needs it.
+7. Processor sends `authorization request(real PAN, amount)` to the Acquirer Bank.
+8. Acquirer Bank submits the transaction to the Card Network.
+9. Card Network submits the transaction to the Issuer Account (the customer's card-issuing bank).
+   - *Issuer holds the amount — funds reserved, not moved.*
+10. Issuer responds `BLOCK is approved` to the Card Network.
+11. Card Network reports `payment is ACCEPTED / DECLINED` to the Acquirer Bank.
+12. Acquirer Bank reports `payment accepted / declined` to the Payment Processor.
+13. Processor reports `payment approved` to the Payment Gateway.
+- State becomes `AUTHORIZED` (also `CAPTURED` if the merchant configured auto-capture).
+- PG fires the HMAC-signed `webhook AUTHORIZED / CAPTURED` to the Merchant Backend.
+
+## Money plane (T+1, async, via Scheduler)
+
+- PG sends a batch settlement request to the Acquirer Bank.
+- Acquirer submits the captured transactions for clearing to the Card Network.
+- Card Network instructs the Issuer to pay (and deducts the **scheme fee**).
+- Issuer transfers funds (with **transfer fee / interchange** deducted) to the Acquirer.
+- Net amount = `amount − transfer_fee − scheme_fee − pg_fees` settles into the merchant account.
+- State becomes `SETTLED`.
+
+## Why cards are expensive vs. UPI
+
+Every actor in the chain takes a cut: the issuer (interchange), the network (scheme fee), and the PG. UPI's rail (NPCI) doesn't have a card-network-style scheme fee, which is why UPI MDR is near-zero.
